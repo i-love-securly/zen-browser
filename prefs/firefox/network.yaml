@@ -1,0 +1,96 @@
+- name: network.proxy.type
+  value: 0
+  locked: true
+
+- name: network.proxy.autoconfig_url
+  value: ""
+  locked: true
+
+- name: network.proxy.failover_direct
+  value: false
+  locked: true
+
+- name: network.proxy.allow_bypass
+  value: false
+  locked: true
+
+- name: security.enterprise_roots.enabled
+  value: false
+  locked: true
+
+- name: security.certerrors.mitm.priming.enabled
+  value: false
+  locked: true
+
+- name: security.certerrors.mitm.auto_enable_enterprise_roots
+  value: false
+  locked: true
+
+- name: security.osclientcerts.autoload
+  value: false
+  locked: true
+
+- name: security.nocertdb
+  value: true
+  locked: true
+
+- name: security.cert_pinning.enforcement_level
+  value: 2
+  locked: true
+
+- name: security.ssl.require_safe_negotiation
+  value: true
+  locked: true
+
+- name: security.ssl.disable_session_identifiers
+  value: true
+  locked: true
+
+- name: security.tls.version.enable-deprecated
+  value: false
+  locked: true
+
+  # DNS-over-HTTPS via Mullvad (bypasses DNS-based blocking)
+  #  NOTE: left unlocked on purpose
+- name: network.trr.mode
+  value: 3
+
+- name: network.trr.uri
+  value: "https://doh-mullvad.quad9.net/dns-query"
+  locked: true
+
+- name: network.trr.default_provider_uri
+  value: "https://doh-mullvad.quad9.net/dns-query"
+  locked: true
+
+- name: network.trr.disable-ECS
+  value: true
+  locked: true
+
+- name: network.trr.strict_native_fallback
+  value: true
+  locked: true
+
+- name: network.trr.exclude-etc-hosts
+  value: false
+  locked: true
+
+- name: doh-rollout.disable-heuristics
+  value: true
+  locked: true
+
+- name: network.dns.disablePrefetch
+  value: true
+  locked: true
+
+- name: network.dns.disablePrefetchFromHTTPS
+  value: true
+  locked: true
+
+- name: network.dns.echconfig.enabled
+  value: true
+  locked: true
+
+- name: network.dns.http3_echconfig.enabled
+  value: true
+  locked: true
