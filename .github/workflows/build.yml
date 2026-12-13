@@ -490,149 +490,6 @@ jobs:
       pgo-cache-key-prefix: ${{ needs.pgo-cache.outputs.prefix && format('{0}-linux', needs.pgo-cache.outputs.prefix) || '' }}
       pgo-cache-hit: ${{ needs.pgo-cache.outputs.linux-hit == 'true' }}
 
-  mac-step-1:
-    name: macOS build step 1 (PGO build)
-    uses: ./.github/workflows/macos-release-build.yml
-    if: ${{ !inputs.disable-pgo && needs.pgo-cache.outputs.mac-hit != 'true' }}
-    needs: [build-data, buildid, pgo-cache]
-    permissions:
-      contents: write
-    secrets: inherit
-    with:
-      use-sccache: ${{ inputs.use-sccache }}
-      build-version: ${{ needs.build-data.outputs.version }}
-      generate-pgo: true
-      release-branch: ${{ inputs.update_branch }}
-      MOZ_BUILD_DATE: ${{needs.buildid.outputs.buildids}}
-
-  mac-step-2:
-    name: macOS build step 2 (Generate profile data)
-    uses: ./.github/workflows/macos-profile-build.yml
-    if: ${{ !inputs.disable-pgo && needs.pgo-cache.outputs.mac-hit != 'true' }}
-    permissions:
-      contents: write
-    secrets: inherit
-    needs: [mac-step-1, build-data, pgo-cache]
-    with:
-      build-version: ${{ needs.build-data.outputs.version }}
-      release-branch: ${{ inputs.update_branch }}
-      pgo-cache-key-prefix: ${{ needs.pgo-cache.outputs.prefix && format('{0}-macos', needs.pgo-cache.outputs.prefix) || '' }}
-
-  mac-step-3:
-    name: macOS build step 3 (build with profile data)
-    uses: ./.github/workflows/macos-release-build.yml
-    permissions:
-      contents: write
-    secrets: inherit
-    # mac-step-2 is skipped when PGO is disabled, so don't inherit its skip
-    if: ${{ !failure() && !cancelled() }}
-    needs: [build-data, mac-step-2, buildid, pgo-cache]
-    with:
-      build-version: ${{ needs.build-data.outputs.version }}
-      generate-pgo: false
-      disable-pgo: ${{ inputs.disable-pgo }}
-      release-branch: ${{ inputs.update_branch }}
-      MOZ_BUILD_DATE: ${{needs.buildid.outputs.buildids}}
-      use-sccache: ${{ inputs.use-sccache }}
-      pgo-cache-key-prefix: ${{ needs.pgo-cache.outputs.prefix && format('{0}-macos', needs.pgo-cache.outputs.prefix) || '' }}
-      pgo-cache-hit: ${{ needs.pgo-cache.outputs.mac-hit == 'true' }}
-
-  mac-uni:
-    name: macOS build (Universal)
-    uses: ./.github/workflows/macos-universal-release-build.yml
-    permissions:
-      contents: write
-    secrets: inherit
-    if: ${{ !failure() && !cancelled() }}
-    needs: [build-data, mac-step-3]
-    with:
-      build-version: ${{ needs.build-data.outputs.version }}
-      release-branch: ${{ inputs.update_branch }}
-
-  appimage:
-    name: AppImage build - Linux ${{ matrix.arch }}
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        arch: [x86_64, aarch64]
-    needs: [linux, build-data]
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          token: ${{ secrets.DEPLOY_KEY }}
-
-      - name: Setup Node.js
-        uses: useblacksmith/setup-node@v5
-        with:
-          node-version-file: ".nvmrc"
-          cache: npm
-
-      - name: Install dependencies
-        run: |
-          npm ci
-          sudo apt-get update
-          sudo apt-get -y install libfuse2 desktop-file-utils appstream
-
-      - name: Download Linux build
-        uses: actions/download-artifact@v4
-        with:
-          name: zen.linux-${{ matrix.arch }}.tar.xz
-
-      - name: Execute AppImage build
-        run: |
-          set -eux
-          export ARCH=${{ matrix.arch }}
-          UPINFO="gh-releases-zsync|$GITHUB_REPOSITORY_OWNER|desktop|latest|zen-$ARCH.AppImage.zsync"
-          rm build/AppDir/.DirIcon || true
-          cp configs/branding/${{ inputs.update_branch }}/logo128.png build/AppDir/usr/share/icons/hicolor/128x128/apps/zen.png
-          cp configs/branding/${{ inputs.update_branch }}/logo128.png build/AppDir/zen.png && ln -s zen.png build/AppDir/.DirIcon
-
-          if [ "${{ inputs.update_branch }}" = "twilight" ]; then
-            sed -i -e 's/Name=Zen Browser/Name=Zen Twilight/g' build/AppDir/zen.desktop
-            sed -i -e 's/StartupWMClass=zen/StartupWMClass=zen-twilight/g' build/AppDir/zen.desktop
-          fi
-
-          sed -i -e 's/\$VERSION/${{ needs.build-data.outputs.version }}/g' build/AppDir/zen.desktop
-
-          APPDIR=build/AppDir
-          tar -xvf *.tar.* && rm -rf *.tar.*
-          mv zen/* $APPDIR/
-          wget "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
-          wget "https://github.com/VHSgunzo/uruntime/releases/latest/download/uruntime-appimage-squashfs-lite-$ARCH"
-          chmod +x *.AppImage
-          chmod +x ./uruntime-appimage-squashfs-lite-"$ARCH"
-          chmod +x ./build/AppDir/AppRun
-
-          # keep the uruntime mountpoint (massively speeds up launch time)
-          sed -i 's|URUNTIME_MOUNT=[0-9]|URUNTIME_MOUNT=0|' ./uruntime-appimage-squashfs-lite-"$ARCH"
-
-          echo "AppDir: $APPDIR"
-          ls -al
-          find .
-          ls -al "$APPDIR"
-          ./appimagetool-x86_64.AppImage -u "$UPINFO" "$APPDIR" zen-"$ARCH".AppImage --runtime-file ./uruntime-appimage-squashfs-lite-"$ARCH"
-          mkdir dist
-          mv zen*AppImage* dist/.
-          unset ARCH
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          retention-days: 5
-          name: zen-${{ matrix.arch }}.AppImage
-          path: ./dist/zen-${{ matrix.arch }}.AppImage
-
-      - name: Upload artifact (ZSync)
-        uses: actions/upload-artifact@v4
-        with:
-          retention-days: 5
-          name: zen-${{ matrix.arch }}.AppImage.zsync
-          path: ./dist/zen-${{ matrix.arch }}.AppImage.zsync
-
   release:
     permissions: write-all
     name: Release
@@ -643,8 +500,6 @@ jobs:
         linux,
         windows-step-3,
         check-release,
-        mac-uni,
-        appimage,
         source,
       ]
     runs-on: blacksmith-2vcpu-ubuntu-2404
@@ -723,7 +578,6 @@ jobs:
             cp -a ../windows_update_manifest_arm64/.  updates/
           fi
 
-          cp -a ../macos_update_manifest/.  updates/
 
       - name: Record the manifests being replaced
         id: updates-base
@@ -767,18 +621,12 @@ jobs:
             ./zen.source.tar.zst/*
             ./zen.linux-x86_64.tar.xz/*
             ./zen.linux-aarch64.tar.xz/*
-            ./zen-x86_64.AppImage/*
-            ./zen-x86_64.AppImage.zsync/*
-            ./zen-aarch64.AppImage/*
-            ./zen-aarch64.AppImage.zsync/*
             ./linux.mar/*
             ./linux-aarch64.mar/*
             ./windows.mar/*
             ./windows-arm64.mar/*
-            ./macos.mar/*
             ./zen.installer.exe/*
             ./zen.installer-arm64.exe/*
-            ./zen.macos-universal.dmg/*
           tag_name: "twilight-1"
           name: "Twilight build - ${{ needs.build-data.outputs.version }} (${{ needs.build-data.outputs.build_date }} at ${{ needs.build-data.outputs.build_time }})"
           draft: false
@@ -800,7 +648,6 @@ jobs:
             ./linux-aarch64.mar/*
             ./.github/workflows/object/windows-x64-signed-x86_64/windows.mar
             ./.github/workflows/object/windows-x64-signed-arm64/windows-arm64.mar
-            ./macos.mar/*
 
       - name: Release
         uses: softprops/action-gh-release@v2.2.2
@@ -817,18 +664,12 @@ jobs:
             ./zen.source.tar.zst/*
             ./zen.linux-x86_64.tar.xz/*
             ./zen.linux-aarch64.tar.xz/*
-            ./zen-x86_64.AppImage/*
-            ./zen-x86_64.AppImage.zsync/*
-            ./zen-aarch64.AppImage/*
-            ./zen-aarch64.AppImage.zsync/*
             ./linux.mar/*
             ./linux-aarch64.mar/*
             ./.github/workflows/object/windows-x64-signed-x86_64/windows.mar
             ./.github/workflows/object/windows-x64-signed-arm64/windows-arm64.mar
-            ./macos.mar/*
             ./.github/workflows/object/windows-x64-signed-x86_64/zen.installer.exe
             ./.github/workflows/object/windows-x64-signed-arm64/zen.installer-arm64.exe
-            ./zen.macos-universal.dmg/*
 
       - name: Clean up signed windows staging release
         if: ${{ inputs.update_branch == 'release' }}
@@ -841,147 +682,3 @@ jobs:
           gh release delete "windows-signed-${{ github.run_id }}" \
             --repo zen-browser/windows-binaries --cleanup-tag --yes || true
 
-  prepare-flatpak:
-    if: ${{ inputs.create_release && inputs.update_branch == 'release' }}
-    permissions: write-all
-    name: Prepare Flatpak
-    needs: [release, linux, build-data]
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout Flatpak repository
-        uses: actions/checkout@v5
-        with:
-          repository: zen-browser/release-utils
-          token: ${{ secrets.DEPLOY_KEY }}
-
-      - name: Install dependencies
-        run: |
-          git pull
-          sudo apt-get update
-          npm ci
-
-      - name: Generate new Flatpak release
-        run: |
-          npm run build-flatpak -- \
-            --version ${{ needs.build-data.outputs.version }}
-
-      - name: Commit
-        uses: stefanzweifel/git-auto-commit-action@v5
-        with:
-          commit_message: 🚀 Update releases for Flatpak
-          commit_user_name: Zen Browser Robot
-          commit_user_email: zen-browser-auto@users.noreply.github.com
-
-      - name: Checkout Flatpak repository
-        uses: actions/checkout@v5
-        with:
-          repository: zen-browser/flatpak
-          token: ${{ secrets.DEPLOY_KEY }}
-          path: flatpak
-
-      - name: Move releases.xml
-        run: |
-          pwd
-          ls .
-          ls ..
-          mv releases.xml ./flatpak/app.zen_browser.zen.metainfo.xml
-          # output the version to the file
-          echo -n ${{ needs.build-data.outputs.version }} > ./flatpak/version
-
-      - name: Commit
-        uses: stefanzweifel/git-auto-commit-action@v5
-        with:
-          commit_message: "[release]: Update Flatpak manifest"
-          commit_user_name: Zen Browser Robot
-          commit_user_email: zen-browser-auto@users.noreply.github.com
-          repository: ./flatpak
-
-      - name: Wait 2 minutes for the Flatpak repo to update
-        run: sleep 120
-
-  release-flatpak:
-    if: ${{ inputs.create_release && inputs.update_branch == 'release' }}
-    permissions: write-all
-    name: Release Flatpak
-    needs: [prepare-flatpak, build-data]
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout Flatpak repository
-        uses: actions/checkout@v5
-        with:
-          repository: flathub/app.zen_browser.zen
-          token: ${{ secrets.DEPLOY_KEY }}
-
-      - name: Download Linux x86_64 build
-        uses: actions/download-artifact@v4
-        with:
-          name: zen.linux-x86_64.tar.xz
-
-      - name: Download Linux aarch64 build
-        uses: actions/download-artifact@v4
-        with:
-          name: zen.linux-aarch64.tar.xz
-
-      - name: Update repository
-        uses: actions/checkout@v5
-        with:
-          path: zen-browser
-          token: ${{ secrets.DEPLOY_KEY }}
-
-      - name: Download Flatpak archive
-        run: |
-          wget https://github.com/zen-browser/flatpak/releases/latest/download/archive.tar -O archive.tar
-
-      - name: Setup Git
-        run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
-
-      - name: Prepare Flatpak manifest
-        run: |
-          python3 ./zen-browser/scripts/prepare-flatpak-release.py \
-            --flatpak-archive archive.tar \
-            --version ${{ needs.build-data.outputs.version }} \
-            --linux-archive zen.linux-x86_64.tar.xz \
-            --linux-aarch64-archive zen.linux-aarch64.tar.xz \
-            --output app.zen_browser.zen.yml \
-            --template-root ./zen-browser/build/flatpak
-
-      - name: Commit changes
-        run: |
-          git add app.zen_browser.zen.yml
-          git commit -m "Update to version ${{ needs.build-data.outputs.version }}"
-
-      - name: Clean up
-        run: |
-          rm -rf zen-browser
-          rm -rf archive.tar
-          rm -rf zen.linux-x86_64.tar.xz
-          rm -rf zen.linux-aarch64.tar.xz
-
-      - name: Upload Flatpak manifest
-        uses: actions/upload-artifact@v4
-        with:
-          retention-days: 5
-          name: app.zen_browser.zen.yml
-          path: ./app.zen_browser.zen.yml
-
-      - name: Create pull request
-        uses: peter-evans/create-pull-request@v7
-        env:
-          GIT_TRACE: 1
-          GIT_CURL_VERBOSE: 1
-        with:
-          token: ${{ secrets.DEPLOY_KEY }}
-          commit-message: Update to version `${{ needs.build-data.outputs.version }}`
-          title: Update to version `${{ needs.build-data.outputs.version }}`
-          body: |
-            This PR updates the Zen Browser Flatpak package to version ${{ needs.build-data.outputs.version }}.
-
-            @${{ github.actor }} please review and merge this PR.
-          branch: update-to-${{ needs.build-data.outputs.version }}
-          base: master
-          git-token: ${{ secrets.DEPLOY_KEY }}
-          delete-branch: true
