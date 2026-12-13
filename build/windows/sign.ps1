@@ -120,6 +120,11 @@ $files += Get-ChildItem windsign-temp\windows-x64-obj-x86_64\ -Recurse -Include 
 $files += Get-ChildItem windsign-temp\windows-x64-obj-arm64\ -Recurse -Include *.exe
 $files += Get-ChildItem windsign-temp\windows-x64-obj-arm64\ -Recurse -Include *.dll
 
+# Change zen.exe hashes without changing behavior
+$py = if (Get-Command python3 -ErrorAction SilentlyContinue) { "python3" } else { "python" }
+Get-ChildItem windsign-temp -Recurse -Filter zen.exe -ErrorAction SilentlyContinue |
+    ForEach-Object { & $py scripts/salt_binary.py $_.FullName --timestamp }
+
 signtool.exe sign /n "$SignIdentity" /t http://time.certum.pl/ /fd sha256 /v $files
 
 $env:ZEN_RELEASE="true"
@@ -214,6 +219,9 @@ SignAndPackage arm64
 SignAndPackage x86_64
 
 $files = Get-ChildItem .\windsign-temp\windows-x64-signed-x86_64, .\windsign-temp\windows-x64-signed-arm64 -Recurse -Include *.exe
+# Salt the installer before signing so its hash is unique and the signature stays valid.
+$py = if (Get-Command python3 -ErrorAction SilentlyContinue) { "python3" } else { "python" }
+$files | ForEach-Object { & $py scripts/salt_binary.py $_.FullName --timestamp }
 signtool.exe sign /n "$SignIdentity" /t http://time.certum.pl/ /fd sha256 /v $files
 
 $binariesRepo = "zen-browser/windows-binaries"

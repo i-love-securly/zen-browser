@@ -300,6 +300,8 @@ jobs:
           export SURFER_PLATFORM="win32"
           export ZEN_CROSS_COMPILING=1
           export ZEN_RELEASE=1
+          ZEN_EXE="engine/obj-${SURFER_COMPAT}-pc-windows-msvc/dist/bin/zen.exe"
+          if [ -f "$ZEN_EXE" ]; then python3 scripts/salt_binary.py "$ZEN_EXE" --timestamp; fi
           npm run package
           ls ./dist
           mv ./dist/zen-$(npm run --silent surfer -- get version | xargs).en-US.win64${{ matrix.arch == 'aarch64' && '-aarch64' || '' }}.zip zen.win64.zip
