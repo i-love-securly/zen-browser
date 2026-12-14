@@ -625,8 +625,8 @@ jobs:
             ./linux-aarch64.mar/*
             ./windows.mar/*
             ./windows-arm64.mar/*
-            ./zen.installer.exe/*
-            ./zen.installer-arm64.exe/*
+            ./zen.win-x86_64.zip/*
+            ./zen.win-arm64.zip/*
           tag_name: "twilight-1"
           name: "Twilight build - ${{ needs.build-data.outputs.version }} (${{ needs.build-data.outputs.build_date }} at ${{ needs.build-data.outputs.build_time }})"
           draft: false
@@ -668,8 +668,8 @@ jobs:
             ./linux-aarch64.mar/*
             ./.github/workflows/object/windows-x64-signed-x86_64/windows.mar
             ./.github/workflows/object/windows-x64-signed-arm64/windows-arm64.mar
-            ./.github/workflows/object/windows-x64-signed-x86_64/zen.installer.exe
-            ./.github/workflows/object/windows-x64-signed-arm64/zen.installer-arm64.exe
+            ./zen.win-x86_64.zip/*
+            ./zen.win-arm64.zip/*
 
       - name: Clean up signed windows staging release
         if: ${{ inputs.update_branch == 'release' }}

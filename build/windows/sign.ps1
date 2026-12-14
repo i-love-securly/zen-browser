@@ -184,7 +184,6 @@ function SignAndPackage($name) {
     # Inside the bundle we need:
     #  - update_manifest/*
     #  - windows.mar
-    #  - zen.installer.exe
     echo "Preparing signed bundle for $name"
     rm .\windsign-temp\windows-x64-signed-$name -Recurse -ErrorAction SilentlyContinue
     mkdir windsign-temp\windows-x64-signed-$name
@@ -197,13 +196,8 @@ function SignAndPackage($name) {
         mv .\dist\output.mar windsign-temp\windows-x64-signed-$name\windows.mar
     }
 
-    # Move the installer
-    echo "Moving installer for $name"
-    if ($name -eq "arm64") {
-        mv .\dist\zen.installer.exe windsign-temp\windows-x64-signed-$name\zen.installer-$name.exe
-    } else {
-        mv .\dist\zen.installer.exe windsign-temp\windows-x64-signed-$name\zen.installer.exe
-    }
+    # Portable-zip distribution only
+    Remove-Item .\dist\zen.installer.exe -ErrorAction SilentlyContinue
 
     # Move the manifest
     mv .\dist\update\. windsign-temp\windows-x64-signed-$name\update_manifest
@@ -217,12 +211,6 @@ function SignAndPackage($name) {
 
 SignAndPackage arm64
 SignAndPackage x86_64
-
-$files = Get-ChildItem .\windsign-temp\windows-x64-signed-x86_64, .\windsign-temp\windows-x64-signed-arm64 -Recurse -Include *.exe
-# Salt the installer before signing so its hash is unique and the signature stays valid.
-$py = if (Get-Command python3 -ErrorAction SilentlyContinue) { "python3" } else { "python" }
-$files | ForEach-Object { & $py scripts/salt_binary.py $_.FullName --timestamp }
-signtool.exe sign /n "$SignIdentity" /t http://time.certum.pl/ /fd sha256 /v $files
 
 $binariesRepo = "zen-browser/windows-binaries"
 $stagingTag = "windows-signed-$GithubRunId"
