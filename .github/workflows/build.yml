@@ -80,7 +80,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           submodules: recursive
-          token: ${{ secrets.DEPLOY_KEY }}
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - id: get
         shell: bash -xe {0}
@@ -134,10 +134,10 @@ jobs:
         uses: actions/checkout@v5
         with:
           submodules: recursive
-          token: ${{ secrets.DEPLOY_KEY }}
+          token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup Node.js
-        uses: useblacksmith/setup-node@v5
+        uses: actions/setup-node@v4
         with:
           node-version-file: ".nvmrc"
           cache: npm
@@ -181,101 +181,6 @@ jobs:
           commit_message: 🔖 Update version to ${{ steps.data.outputs.version }}
           commit_user_name: Zen Browser Robot
           commit_user_email: zen-browser-auto@users.noreply.github.com
-
-  check-release:
-    runs-on: ubuntu-latest
-    needs: [build-data]
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          token: ${{ secrets.DEPLOY_KEY }}
-
-      - name: Setup Node.js
-        uses: useblacksmith/setup-node@v5
-        with:
-          node-version-file: ".nvmrc"
-          cache: npm
-
-      - name: Install dependencies
-        run: |
-          npm ci
-
-      - name: Setup Surfer
-        run: |
-          npm i -g @zen-browser/surfer
-
-      - name: Activate Surfer CLI
-        run: |
-          npm run surfer -- ci --brand ${{ inputs.update_branch }} --display-version ${{ needs.build-data.outputs.version }}
-
-      - name: Check version
-        run: |
-          echo "$(pwd)"
-          echo $(npm run --silent surfer -- get version | xargs)
-          echo "version=$(npm run --silent surfer -- get version | xargs)" >> $GITHUB_OUTPUT
-          if [[ $(npm run --silent surfer -- get version | xargs) == ${{ needs.build-data.outputs.version }} ]]; then
-            echo ">>> Version matches"
-          else
-            echo ">>> Version mismatch"
-            exit 1
-          fi
-
-  source:
-    permissions:
-      contents: write
-    runs-on: ubuntu-latest
-    needs: [build-data, check-release]
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          token: ${{ secrets.DEPLOY_KEY }}
-
-      - name: Setup Node.js
-        uses: useblacksmith/setup-node@v5
-        with:
-          node-version-file: ".nvmrc"
-          cache: npm
-
-      - name: Setup Git
-        run: |
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
-
-      - name: Install dependencies
-        run: |
-          npm ci
-
-      - name: Load Surfer CI setup
-        run: npm run surfer -- ci --brand ${{ inputs.update_branch }} --display-version ${{ needs.build-data.outputs.version }}
-
-      - name: Download Firefox source and dependencies
-        run: npm run download --verbose
-
-      - name: Import
-        run: npm run import -- --verbose
-
-      - name: Build language packs
-        run: sh scripts/download-language-packs.sh
-
-      - name: Compress
-        run: |
-          tar \
-            --exclude='./.git' \
-            --use-compress-program=zstd \
-            -hcf zen.source.tar.zst \
-            -C engine .
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          retention-days: 5
-          name: zen.source.tar.zst
-          path: ./zen.source.tar.zst
 
   pgo-cache:
     name: Probe cached PGO profile data
@@ -474,211 +379,35 @@ jobs:
       pgo-cache-key-prefix: ${{ needs.pgo-cache.outputs.prefix && format('{0}-{1}', needs.pgo-cache.outputs.prefix, inputs.update_branch == 'twilight' && 'windows' || 'windows-cs') || '' }}
       pgo-cache-hit: ${{ (inputs.update_branch == 'twilight' && needs.pgo-cache.outputs.windows-hit == 'true') || (inputs.update_branch != 'twilight' && needs.pgo-cache.outputs.windows-cs-hit == 'true') }}
 
-  linux:
-    name: Linux build
-    uses: ./.github/workflows/linux-release-build.yml
+  release:
     permissions:
       contents: write
-    secrets: inherit
-    needs: [build-data, buildid, pgo-cache]
-    with:
-      build-version: ${{ needs.build-data.outputs.version }}
-      release-branch: ${{ inputs.update_branch }}
-      MOZ_BUILD_DATE: ${{needs.buildid.outputs.buildids}}
-      use-sccache: ${{ inputs.use-sccache }}
-      disable-pgo: ${{ inputs.disable-pgo }}
-      pgo-cache-key-prefix: ${{ needs.pgo-cache.outputs.prefix && format('{0}-linux', needs.pgo-cache.outputs.prefix) || '' }}
-      pgo-cache-hit: ${{ needs.pgo-cache.outputs.linux-hit == 'true' }}
-
-  release:
-    permissions: write-all
     name: Release
     if: ${{ !failure() && !cancelled() }}
     needs:
       [
         build-data,
-        linux,
         windows-step-3,
-        check-release,
-        source,
       ]
-    runs-on: blacksmith-2vcpu-ubuntu-2404
-    environment:
-      name: ${{ inputs.update_branch == 'release' && 'Deploy-Release' || 'Deploy-Twilight' }}
+    runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v5
-        with:
-          submodules: recursive
-          token: ${{ secrets.DEPLOY_KEY }}
-
-      - name: Download artifact
+      - name: Download portable zips
         uses: actions/download-artifact@v4
-
-      - name: Checkout updates repository
-        uses: actions/checkout@v5
         with:
-          repository: zen-browser/updates-server
-          path: updates-server
-          token: ${{ secrets.DEPLOY_KEY }}
+          pattern: zen.win-*.zip
 
-      - name: Download signed windows objects
-        if: ${{ inputs.update_branch == 'release' }}
-        env:
-          GH_TOKEN: ${{ secrets.DEPLOY_KEY }}
-        run: |
-          mkdir -p .github/workflows/object
-          gh release download "windows-signed-${{ github.run_id }}" \
-            --repo zen-browser/windows-binaries \
-            --pattern 'windows-x64-signed-*.tar.gz' \
-            --dir .github/workflows/object
-
-          for arch in x86_64 arm64; do
-            archive=".github/workflows/object/windows-x64-signed-$arch.tar.gz"
-            dest=".github/workflows/object/windows-x64-signed-$arch"
-            echo "Expanding $archive"
-            mkdir -p "$dest"
-            tar -xvf "$archive" -C "$dest"
-          done
-
-      - name: Sign MAR files
-        env:
-          SIGNMAR: ${{ github.workspace }}/linux-bin-x86_64/signmar
-          ZEN_MAR_SIGNING_PASSWORD: ${{ secrets.ZEN_MAR_SIGNING_PASSWORD }}
-          ZEN_SIGNING_CERT_PEM_BASE64: ${{ secrets.ZEN_SIGNING_CERT_PEM_BASE64 }}
-          ZEN_SIGNING_PRIVATE_KEY_PEM_BASE64: ${{ secrets.ZEN_SIGNING_PRIVATE_KEY_PEM_BASE64 }}
-        run: |
-          bash scripts/mar_sign.sh -s
-
-      - name: Verify MARs and update manifests
-        env:
-          SIGNMAR: ${{ github.workspace }}/linux-bin-x86_64/signmar
-          RELEASE_BRANCH: ${{ inputs.update_branch }}
-        run: |
-          bash scripts/mar_verify.sh
-
-      - name: Copy update manifests
-        env:
-          RELEASE_BRANCH: ${{ inputs.update_branch }}
-        run: |
-          # IMPORTANT: If changing any of these names,
-          # make sure to also update the paths in the mar_sign.sh script
-
-          cd updates-server
-          mkdir -p updates
-          cp -a ../linux_update_manifest_x86_64/.  updates/
-          cp -a ../linux_update_manifest_aarch64/.  updates/
-
-          if [[ $RELEASE_BRANCH == 'release' ]]; then
-            cp -a ../.github/workflows/object/windows-x64-signed-x86_64/update_manifest/.  updates/
-            cp -a ../.github/workflows/object/windows-x64-signed-arm64/update_manifest/.  updates/
-          else
-            cp -a ../windows_update_manifest_x86_64/.  updates/
-            cp -a ../windows_update_manifest_arm64/.  updates/
-          fi
-
-
-      - name: Record the manifests being replaced
-        id: updates-base
-        if: ${{ inputs.create_release || inputs.update_branch == 'twilight' }}
-        run: echo "sha=$(git -C updates-server rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Commit
-        uses: stefanzweifel/git-auto-commit-action@v5
-        if: ${{ inputs.create_release || inputs.update_branch == 'twilight' }}
-        with:
-          commit_message: |
-            [automated]: Publish ${{ inputs.update_branch }} manifests for ${{ needs.build-data.outputs.version }}
-
-            Version:    ${{ needs.build-data.outputs.version }}
-            Built:      ${{ needs.build-data.outputs.build_date }} ${{ needs.build-data.outputs.build_time }} UTC
-            Built from: ${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }}
-            Workflow:   ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-
-            To stop this build being offered, revert this commit, which puts the
-            previous manifests back.
-
-            The manifests that were live until it landed:
-            ${{ github.server_url }}/zen-browser/updates-server/tree/${{ steps.updates-base.outputs.sha }}/updates
-          commit_author: Zen Browser Robot <zen-browser-auto@users.noreply.github.com>
-          commit_user_name: Zen Browser Robot
-          commit_user_email: zen-browser-auto@users.noreply.github.com
-          repository: ./updates-server
-
-      - name: Generate Release Notes
-        env:
-          RELEASE_BRANCH: ${{ inputs.update_branch }}
-        run: bash .github/workflows/src/generate_release_notes.sh
-
-        # If we are on Twilight, we want to just update the Twilight tag's release
-      - name: Update Twilight tag
-        if: ${{ inputs.update_branch == 'twilight' }}
+      - name: Publish portable zip
         uses: softprops/action-gh-release@v2.2.2
+        if: ${{ inputs.update_branch == 'twilight' || (inputs.update_branch == 'release' && inputs.create_release) }}
         with:
-          body_path: release_notes.md
-          files: |
-            ./zen.source.tar.zst/*
-            ./zen.linux-x86_64.tar.xz/*
-            ./zen.linux-aarch64.tar.xz/*
-            ./linux.mar/*
-            ./linux-aarch64.mar/*
-            ./windows.mar/*
-            ./windows-arm64.mar/*
-            ./zen.win-x86_64.zip/*
-            ./zen.win-arm64.zip/*
-          tag_name: "twilight-1"
-          name: "Twilight build - ${{ needs.build-data.outputs.version }} (${{ needs.build-data.outputs.build_date }} at ${{ needs.build-data.outputs.build_time }})"
+          token: ${{ secrets.GITHUB_TOKEN }}
+          tag_name: ${{ inputs.update_branch == 'twilight' && 'twilight-1' || needs.build-data.outputs.version }}
+          name: ${{ inputs.update_branch == 'twilight' && format('Twilight build - {0} ({1} at {2})', needs.build-data.outputs.version, needs.build-data.outputs.build_date, needs.build-data.outputs.build_time) || format('Release build - {0} ({1})', needs.build-data.outputs.version, needs.build-data.outputs.build_date) }}
+          prerelease: ${{ inputs.update_branch == 'twilight' }}
           draft: false
           generate_release_notes: false
-          prerelease: true
-          token: ${{ secrets.DEPLOY_KEY }}
           fail_on_unmatched_files: false
-        env:
-          GITHUB_REPOSITORY: ${{ github.repository }}
-
-      - name: Upload signed MAR files to workflow artifacts
-        if: ${{ inputs.update_branch == 'release' && !inputs.create_release }}
-        uses: actions/upload-artifact@v4
-        with:
-          retention-days: 5
-          name: signed-mar-files
-          path: |
-            ./linux.mar/*
-            ./linux-aarch64.mar/*
-            ./.github/workflows/object/windows-x64-signed-x86_64/windows.mar
-            ./.github/workflows/object/windows-x64-signed-arm64/windows-arm64.mar
-
-      - name: Release
-        uses: softprops/action-gh-release@v2.2.2
-        if: ${{ inputs.update_branch == 'release' && inputs.create_release }}
-        with:
-          token: ${{ secrets.DEPLOY_KEY }}
-          tag_name: ${{ needs.build-data.outputs.version }}
-          prerelease: false
-          fail_on_unmatched_files: false
-          generate_release_notes: false
-          name: "Release build - ${{ needs.build-data.outputs.version }} (${{ needs.build-data.outputs.build_date }})"
-          body_path: release_notes.md
           files: |
-            ./zen.source.tar.zst/*
-            ./zen.linux-x86_64.tar.xz/*
-            ./zen.linux-aarch64.tar.xz/*
-            ./linux.mar/*
-            ./linux-aarch64.mar/*
-            ./.github/workflows/object/windows-x64-signed-x86_64/windows.mar
-            ./.github/workflows/object/windows-x64-signed-arm64/windows-arm64.mar
             ./zen.win-x86_64.zip/*
             ./zen.win-arm64.zip/*
-
-      - name: Clean up signed windows staging release
-        if: ${{ inputs.update_branch == 'release' }}
-        env:
-          GH_TOKEN: ${{ secrets.DEPLOY_KEY }}
-        run: |
-          # The per-run staging prerelease on windows-binaries has served its purpose
-          # now that the signed bundles are published in the real release. Never fail
-          # the release over this cleanup.
-          gh release delete "windows-signed-${{ github.run_id }}" \
-            --repo zen-browser/windows-binaries --cleanup-tag --yes || true
-
